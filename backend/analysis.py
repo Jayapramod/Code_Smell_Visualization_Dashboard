@@ -30,7 +30,10 @@ app.add_middleware(
 
 class AnalyzeRequest(BaseModel):
     repository_url: HttpUrl
-    branch: str = "main"
+
+    # Optional. When omitted, the repository's default branch is used
+    # (so repositories that use "master" or anything else just work).
+    branch: str | None = None
 
 
 # ============================================================
@@ -53,23 +56,21 @@ def validate_repository_url(repository_url: str) -> bool:
 
 def clone_repository(
     repository_url: str,
-    branch: str,
+    branch: str | None,
     destination: Path,
 ) -> None:
     """
-    Clone the requested repository branch into destination.
+    Clone the requested repository into destination.
+
+    If no branch is given, the repository's default branch is cloned.
     """
 
-    command = [
-        "git",
-        "clone",
-        "--depth",
-        "1",
-        "--branch",
-        branch,
-        repository_url,
-        str(destination),
-    ]
+    command = ["git", "clone", "--depth", "1"]
+
+    if branch:
+        command += ["--branch", branch]
+
+    command += [repository_url, str(destination)]
 
     try:
         result = subprocess.run(
@@ -92,39 +93,25 @@ def clone_repository(
         )
 
 
-# ============================================================
-# Analyzer
-# ============================================================
-
-def run_analyzer(repository_path: Path) -> dict:
+def get_current_branch(repository_path: Path) -> str | None:
     """
-    Run the repository analyzer.
-
-    This is intentionally a placeholder for now.
-    We will replace this with the actual analyzer later.
+    Return the branch that was actually cloned.
     """
 
-    # TODO:
-    # Connect the actual analyzer here.
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repository_path),
+             "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
 
-    return {
-        "metrics": {
-            "totalFiles": 0,
-            "loc": 0,
-            "totalSmells": 0,
-            "avgComplexity": 0,
-            "maxComplexity": 0,
-            "filesWithSmells": 0,
-            "functionsAnalyzed": 0,
-            "classesAnalyzed": 0,
-        },
-        "summary": {
-            "health": "Not analyzed",
-            "message": "Analyzer implementation is not connected yet.",
-        },
-        "smells": [],
-        "complexity": [],
-    }
+    branch = result.stdout.strip()
+
+    return branch if result.returncode == 0 and branch else None
 
 
 # ============================================================
@@ -145,7 +132,7 @@ def analyze_repository_endpoint(request: AnalyzeRequest):
     """
 
     repository_url = str(request.repository_url)
-    branch = request.branch.strip()
+    branch = (request.branch or "").strip() or None
 
     # --------------------------------------------------------
     # Validate URL
@@ -158,13 +145,13 @@ def analyze_repository_endpoint(request: AnalyzeRequest):
         )
 
     # --------------------------------------------------------
-    # Validate branch
+    # Validate branch (optional)
     # --------------------------------------------------------
 
-    if not branch:
+    if branch and not re.fullmatch(r"[\w./-]+", branch):
         raise HTTPException(
             status_code=400,
-            detail="Branch cannot be empty.",
+            detail="Invalid branch name.",
         )
 
     # --------------------------------------------------------
@@ -202,7 +189,7 @@ def analyze_repository_endpoint(request: AnalyzeRequest):
         response = {
             "repository": {
                 "url": repository_url,
-                "branch": branch,
+                "branch": get_current_branch(repository_path) or branch,
             },
             "analysis": analysis_result,
         }
@@ -231,4 +218,3 @@ def health_check():
         "status": "ok",
         "service": "CodeLens API",
     }
-
