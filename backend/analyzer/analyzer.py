@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import Any
 
@@ -40,31 +41,36 @@ def is_supported_file(file_path: Path) -> bool:
     )
 
 
-def should_ignore(file_path: Path) -> bool:
-    """
-    Check whether a file belongs to an ignored directory.
-    """
-    return any(
-        part in IGNORED_DIRECTORIES
-        for part in file_path.parts
-    )
-
-
 def scan_repository(repository_path: Path) -> list[Path]:
     """
     Scan the repository and return all supported source files.
+
+    Ignored directories (node_modules, venv, dist, ...) are pruned
+    while walking, so they are never entered at all. This is much
+    faster than listing everything and filtering afterwards, and it
+    only looks at paths *inside* the repository (not at the
+    temporary directory the repository was cloned into).
     """
 
-    source_files = []
+    source_files: list[Path] = []
 
-    for path in repository_path.rglob("*"):
-        if should_ignore(path):
-            continue
+    for current_dir, directory_names, file_names in os.walk(
+        repository_path
+    ):
+        # Prune ignored directories in place.
+        directory_names[:] = [
+            name
+            for name in directory_names
+            if name not in IGNORED_DIRECTORIES
+        ]
 
-        if is_supported_file(path):
-            source_files.append(path)
+        for file_name in file_names:
+            file_path = Path(current_dir) / file_name
 
-    return source_files
+            if is_supported_file(file_path):
+                source_files.append(file_path)
+
+    return sorted(source_files)
 
 
 def calculate_summary(
