@@ -956,3 +956,77 @@ footer {
 .status-dot.offline {
   background: #ef4444;
 }
+/* =========================
+   DATA-DRIVEN ADDITIONS
+========================= */
+
+.repo-branch {
+  display: inline-block;
+  margin-top: 6px;
+
+  font-family: "DM Mono", monospace;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.show-more-button {
+  display: block;
+  margin: 14px auto 0;
+
+  padding: 9px 18px;
+
+  background: var(--surface);
+  color: var(--text-secondary);
+
+  border: 1px solid var(--border);
+  border-radius: 7px;
+
+  font-size: 12px;
+  font-weight: 500;
+
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.show-more-button:hover {
+  background: var(--surface-secondary);
+  color: var(--text);
+}
+
+.table-empty {
+  padding: 36px 16px;
+
+  background: var(--surface);
+  color: var(--text-secondary);
+
+  border: 1px dashed var(--border);
+  border-radius: 9px;
+
+  text-align: center;
+  font-size: 13px;
+}
+
+.summary-card code {
+  font-family: "DM Mono", monospace;
+  font-size: 12px;
+}
+/* Fix: leftover Vite styles in index.css */
+.summary-card code {
+  padding: 2px 6px;
+  background: var(--icon-bg);
+  color: var(--text);
+  font-family: "DM Mono", monospace;
+  font-size: 12px;
+}
+
+.table-container td {
+  text-align: left;
+}
+
+.repo-info > div {
+  text-align: left;
+}
+
+.repo-branch {
+  display: block;
+}
