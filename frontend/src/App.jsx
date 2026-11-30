@@ -1,95 +1,123 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import "./App.css";
 
+// ============================================================
+// Config
+// ============================================================
 
-const initialMetrics = {
-  totalFiles: 142,
-  loc: 28491,
-  totalSmells: 37,
-  avgComplexity: 4.7,
-  maxComplexity: 18,
-  filesWithSmells: 24,
-  functionsAnalyzed: 638,
-  classesAnalyzed: 87,
+// Override with a .env file:  VITE_API_URL=https://your-backend.example.com
+const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
+
+// How many rows the tables show before "Show all" is clicked.
+const INITIAL_ROWS = 10;
+
+// Cards in the "Repository Metrics" section.
+// `key` is the field name in the backend's `analysis.metrics`.
+const METRIC_CARDS = [
+  { key: "totalFiles", title: "Total Files", icon: "📄" },
+  { key: "loc", title: "Lines of Code", icon: "📝" },
+  { key: "totalSmells", title: "Total Code Smells", icon: "⚠️" },
+  { key: "avgComplexity", title: "Average Complexity", icon: "📊" },
+  { key: "maxComplexity", title: "Maximum Complexity", icon: "🔥" },
+  { key: "filesWithSmells", title: "Files with Smells", icon: "📁" },
+  { key: "functionsAnalyzed", title: "Functions Analyzed", icon: "ƒ" },
+  { key: "classesAnalyzed", title: "Classes Analyzed", icon: "{}" },
+];
+
+// Smell types the analyzer can report. They are always listed (even
+// with a count of 0). Any type the backend adds later is appended
+// automatically.
+const KNOWN_SMELL_TYPES = [
+  "Long Function",
+  "Long File",
+  "Too Many Parameters",
+  "High Complexity",
+  "Deep Nesting",
+  "TODO/FIXME",
+];
+
+const SEVERITY_RANK = { High: 3, Medium: 2, Low: 1 };
+
+// Headline shown in the Analysis Summary, chosen by the backend's
+// `summary.health` value.
+const HEALTH_HEADLINES = {
+  Excellent: "Excellent shape. Very little needs attention.",
+  Good: "Good foundation, but some refactoring is recommended.",
+  "Needs Improvement": "Several quality issues need attention.",
+  Poor: "Significant refactoring is recommended.",
+  "No Data": "No supported source files were found.",
 };
 
-const smellData = [
-  {
-    file: "src/services/UserService.js",
-    type: "Long Function",
-    severity: "High",
-    line: 42,
-    metric: "86 lines",
-  },
-  {
-    file: "src/controllers/AuthController.js",
-    type: "High Complexity",
-    severity: "High",
-    line: 78,
-    metric: "Complexity: 18",
-  },
-  {
-    file: "src/components/Dashboard.jsx",
-    type: "Deep Nesting",
-    severity: "Medium",
-    line: 124,
-    metric: "Depth: 6",
-  },
-  {
-    file: "src/utils/parser.js",
-    type: "Too Many Parameters",
-    severity: "Medium",
-    line: 31,
-    metric: "7 parameters",
-  },
-  {
-    file: "src/api/client.js",
-    type: "TODO/FIXME",
-    severity: "Low",
-    line: 91,
-    metric: "TODO",
-  },
-  {
-    file: "src/modules/report.js",
-    type: "Long File",
-    severity: "Medium",
-    line: 1,
-    metric: "1,284 lines",
-  },
-];
+// ============================================================
+// Helpers
+// ============================================================
 
-const complexityData = [
-  {
-    file: "src/controllers/AuthController.js",
-    function: "authenticateUser",
-    complexity: 18,
-    timeComplexity: "O(n)",
-  },
-  {
-    file: "src/services/UserService.js",
-    function: "getUsers",
-    complexity: 12,
-    timeComplexity: "O(n log n)",
-  },
-  {
-    file: "src/utils/parser.js",
-    function: "parseData",
-    complexity: 9,
-    timeComplexity: "O(n)",
-  },
-  {
-    file: "src/api/client.js",
-    function: "request",
-    complexity: 6,
-    timeComplexity: "O(1)",
-  },
-];
+/** "https://github.com/user/repo" -> "user/repo" */
+function getRepositoryName(url = "") {
+  return url
+    .replace(/^https?:\/\/github\.com\//, "")
+    .replace(/\.git$/, "")
+    .replace(/\/$/, "");
+}
+
+/** The backend sends a raw number, the table wants readable text. */
+function formatSmellMetric(smell) {
+  const value = smell.metric;
+
+  switch (smell.type) {
+    case "Long Function":
+    case "Long File":
+      return `${Number(value).toLocaleString()} lines`;
+    case "Too Many Parameters":
+      return `${value} parameters`;
+    case "High Complexity":
+      return `Complexity: ${value}`;
+    case "Deep Nesting":
+      return `Depth: ${value}`;
+    default:
+      return String(value ?? "");
+  }
+}
+
+/** Same thresholds as the backend: >10 is a smell, >=20 is critical. */
+function complexityLevel(value) {
+  if (value >= 20) return "high";
+  if (value > 10) return "medium";
+  return "low";
+}
+
+/** Highest severity first, then biggest value, then file name. */
+function compareSmells(a, b) {
+  const bySeverity =
+    (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0);
+  if (bySeverity !== 0) return bySeverity;
+
+  if (typeof a.metric === "number" && typeof b.metric === "number") {
+    if (b.metric !== a.metric) return b.metric - a.metric;
+  }
+
+  return String(a.file).localeCompare(String(b.file));
+}
+
+/** FastAPI sends `detail` as a string, or a list for validation errors. */
+function getErrorMessage(detail) {
+  if (!detail) return "Failed to analyze repository.";
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail.map((item) => item.msg ?? String(item)).join(", ");
+  }
+  return "Failed to analyze repository.";
+}
+
+// ============================================================
+// Small components
+// ============================================================
 
 function MetricCard({ title, value, icon }) {
   return (
     <div className="metric-card">
       <div className="metric-icon">{icon}</div>
-    
+
       <div>
         <p className="metric-title">{title}</p>
         <h2>{value}</h2>
@@ -100,66 +128,65 @@ function MetricCard({ title, value, icon }) {
 
 function SeverityBadge({ severity }) {
   return (
-    <span className={`severity ${severity.toLowerCase()}`}>
-      {severity}
-    </span>
+    <span className={`severity ${severity.toLowerCase()}`}>{severity}</span>
   );
 }
+
+function ShowMoreButton({ expanded, total, onToggle }) {
+  if (total <= INITIAL_ROWS) return null;
+
+  return (
+    <button className="show-more-button" onClick={onToggle}>
+      {expanded ? "Show less" : `Show all ${total}`}
+    </button>
+  );
+}
+
 function BackendStatus() {
   const [online, setOnline] = useState(false);
 
   useEffect(() => {
     const checkBackend = async () => {
       try {
-        const response = await fetch(
-          "http://127.0.0.1:8000/api/health"
-        );
-
-        if (response.ok) {
-          setOnline(true);
-        } else {
-          setOnline(false);
-        }
-      } catch (error) {
+        const response = await fetch(`${API_URL}/api/health`);
+        setOnline(response.ok);
+      } catch {
         setOnline(false);
       }
     };
 
-    // Check backend immediately
+    // Check immediately, then every 5 seconds.
     checkBackend();
+    const interval = setInterval(checkBackend, 5000);
 
-    // Check every 5 seconds
-    const interval = setInterval(() => {
-      checkBackend();
-    }, 5000);
-
-    // Stop checking when component is removed
-    return () => {
-      clearInterval(interval);
-    };
+    return () => clearInterval(interval);
   }, []);
 
   return (
     <div className="header-status">
-      <span
-        className={`status-dot ${
-          online ? "online" : "offline"
-        }`}
-      ></span>
+      <span className={`status-dot ${online ? "online" : "offline"}`}></span>
 
-      <span>
-        {online ? "Analyzer Online" : "Analyzer Offline"}
-      </span>
+      <span>{online ? "Analyzer Online" : "Analyzer Offline"}</span>
     </div>
   );
 }
+
+// ============================================================
+// App
+// ============================================================
+
 function App() {
   const [repoUrl, setRepoUrl] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [analyzed, setAnalyzed] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
-  const [analysisData, setAnalysisData] = useState(null);
+
+  // The full backend response: { repository, analysis }
+  const [result, setResult] = useState(null);
+
+  const [showAllSmells, setShowAllSmells] = useState(false);
+  const [showAllComplexity, setShowAllComplexity] = useState(false);
+
   const handleAnalyze = async () => {
     setError("");
 
@@ -171,41 +198,97 @@ function App() {
     setLoading(true);
 
     try {
-      const response = await fetch(
-        "http://127.0.0.1:8000/api/analyze",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            repository_url: repoUrl.trim(),
-            branch: "main",
-          }),
-        }
-      );
+      const response = await fetch(`${API_URL}/api/analyze`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        // No branch -> the backend analyzes the repo's default branch.
+        body: JSON.stringify({ repository_url: repoUrl.trim() }),
+      });
 
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(
-          data.detail || "Failed to analyze repository."
-        );
+        throw new Error(getErrorMessage(data.detail));
       }
 
-      console.log("Backend response:", data);
-
-      setAnalysisData(data.analysis);
-      setAnalyzed(true);
-
+      setResult(data);
+      setShowAllSmells(false);
+      setShowAllComplexity(false);
     } catch (err) {
       console.error("Analysis error:", err);
-      setError(err.message);
-      setAnalyzed(false);
+
+      setResult(null);
+      setError(
+        err instanceof TypeError
+          ? "Cannot reach the analyzer. Is the backend running?"
+          : err.message
+      );
     } finally {
       setLoading(false);
     }
   };
+
+  // ----------------------------------------------------------
+  // Everything below is derived from the backend response.
+  // ----------------------------------------------------------
+
+  const analysis = result?.analysis ?? null;
+  const repository = result?.repository ?? null;
+
+  const view = useMemo(() => {
+    if (!analysis) return null;
+
+    const smells = [...(analysis.smells ?? [])].sort(compareSmells);
+
+    const functions = [...(analysis.complexity ?? [])].sort(
+      (a, b) => b.cyclomaticComplexity - a.cyclomaticComplexity
+    );
+
+    // Count smells per type.
+    const counts = {};
+    for (const smell of smells) {
+      counts[smell.type] = (counts[smell.type] ?? 0) + 1;
+    }
+
+    const extraTypes = Object.keys(counts).filter(
+      (type) => !KNOWN_SMELL_TYPES.includes(type)
+    );
+
+    const smellTypes = [...KNOWN_SMELL_TYPES, ...extraTypes].map((type) => ({
+      type,
+      count: counts[type] ?? 0,
+    }));
+
+    // The most common smell type (if any).
+    const topSmell = smellTypes
+      .filter((item) => item.count > 0)
+      .sort((a, b) => b.count - a.count)[0];
+
+    return {
+      smells,
+      functions,
+      smellTypes,
+      topSmell,
+      worstFunction: functions[0] ?? null,
+    };
+  }, [analysis]);
+
+  const metrics = analysis?.metrics ?? {};
+  const summary = analysis?.summary ?? {};
+
+  const visibleSmells = view
+    ? showAllSmells
+      ? view.smells
+      : view.smells.slice(0, INITIAL_ROWS)
+    : [];
+
+  const visibleFunctions = view
+    ? showAllComplexity
+      ? view.functions
+      : view.functions.slice(0, INITIAL_ROWS)
+    : [];
+
+  const hasResult = Boolean(analysis) && !loading;
 
   return (
     <div className={`app ${darkMode ? "dark" : "light"}`}>
@@ -215,7 +298,7 @@ function App() {
           <div className="brand-logo">&lt;/&gt;</div>
 
           <div>
-            <h1>Code Smell Vizualisation dashboard</h1>
+            <h1>Code Smell Visualization dashboard</h1>
           </div>
         </div>
 
@@ -225,13 +308,9 @@ function App() {
             onClick={() => setDarkMode(!darkMode)}
             aria-label="Toggle dark mode"
           >
-            <span className="theme-icon">
-              {darkMode ? "☀" : "☾"}
-            </span>
+            <span className="theme-icon">{darkMode ? "☀" : "☾"}</span>
 
-            <span>
-              {darkMode ? "Light" : "Dark"}
-            </span>
+            <span>{darkMode ? "Light" : "Dark"}</span>
           </button>
 
           <div className="brand">
@@ -260,11 +339,9 @@ function App() {
           </div>
         </section>
 
-
         {/* Repository Input */}
         <section className="repo-section">
           <div className="repo-input-wrapper">
-
             <div className="input-icon">⌘</div>
 
             <input
@@ -272,6 +349,9 @@ function App() {
               placeholder="https://github.com/username/repository"
               value={repoUrl}
               onChange={(e) => setRepoUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !loading) handleAnalyze();
+              }}
             />
 
             <button
@@ -281,14 +361,10 @@ function App() {
             >
               {loading ? "Analyzing..." : "Analyze Repository"}
             </button>
-
           </div>
 
-          {error && (
-            <div className="error-message">
-              {error}
-            </div>
-          )}
+          {error && <div className="error-message">{error}</div>}
+
           <div className="input-hint">
             Enter a public GitHub repository URL to start analysis.
           </div>
@@ -301,29 +377,29 @@ function App() {
 
             <div>
               <strong>Analyzing repository...</strong>
-              <p>
-                Scanning files, functions, complexity and code smells.
-              </p>
+              <p>Scanning files, functions, complexity and code smells.</p>
             </div>
           </div>
         )}
 
         {/* Dashboard */}
-        {analyzed && !loading && (
+        {hasResult && view && (
           <>
             {/* Repository Info */}
             <section className="repo-info">
               <div>
                 <span className="section-label">ANALYZED REPOSITORY</span>
 
-                <h2>
-                  {repoUrl.replace("https://github.com/", "")}
-                </h2>
+                <h2>{getRepositoryName(repository?.url)}</h2>
+
+                {repository?.branch && (
+                  <span className="repo-branch">
+                    branch: {repository.branch}
+                  </span>
+                )}
               </div>
 
-              <span className="analyzed-badge">
-                ✓ Analysis Complete
-              </span>
+              <span className="analyzed-badge">✓ Analysis Complete</span>
             </section>
 
             {/* Metrics */}
@@ -334,57 +410,20 @@ function App() {
                   <h2>Repository Metrics</h2>
                 </div>
 
-                <span className="metric-count">8 metrics</span>
+                <span className="metric-count">
+                  {METRIC_CARDS.length} metrics
+                </span>
               </div>
 
               <div className="metrics-grid">
-                <MetricCard
-                  title="Total Files"
-                  value={analysisData?.metrics?.totalFiles ?? 0}
-                  icon="📄"
-                />
-
-                <MetricCard
-                  title="Lines of Code"
-                  value={analysisData?.metrics?.loc ?? 0}
-                  icon="📝"
-                />
-
-                <MetricCard
-                  title="Total Code Smells"
-                  value={analysisData?.metrics?.totalSmells ?? 0}
-                  icon="⚠️"
-                />
-
-                <MetricCard
-                  title="Average Complexity"
-                  value={analysisData?.metrics?.avgComplexity ?? 0}
-                  icon="📊"
-                />
-
-                <MetricCard
-                  title="Maximum Complexity"
-                  value={analysisData?.metrics?.maxComplexity ?? 0}
-                  icon="🔥"
-                />
-
-                <MetricCard
-                  title="Files with Smells"
-                  value={analysisData?.metrics?.filesWithSmells ?? 0}
-                  icon="📁"
-                />
-
-                <MetricCard
-                  title="Functions Analyzed"
-                  value={analysisData?.metrics?.functionsAnalyzed ?? 0}
-                  icon="ƒ"
-                />
-
-                <MetricCard
-                  title="Classes Analyzed"
-                  value={analysisData?.metrics?.classesAnalyzed ?? 0}
-                  icon="{}"
-                />
+                {METRIC_CARDS.map((card) => (
+                  <MetricCard
+                    key={card.key}
+                    title={card.title}
+                    icon={card.icon}
+                    value={(metrics[card.key] ?? 0).toLocaleString()}
+                  />
+                ))}
               </div>
             </section>
 
@@ -395,29 +434,61 @@ function App() {
               <div>
                 <span className="section-label">ANALYSIS SUMMARY</span>
 
-                <h2>Good foundation, but some refactoring is recommended.</h2>
+                <h2>
+                  {HEALTH_HEADLINES[summary.health] ??
+                    summary.health ??
+                    "Analysis complete."}
+                </h2>
 
-                <p>
-                  The repository contains{" "}
-                  <strong>{initialMetrics.totalFiles} files</strong>{" "}
-                  with approximately{" "}
-                  <strong>
-                    {initialMetrics.loc.toLocaleString()} lines
-                  </strong>{" "}
-                  of code. We detected{" "}
-                  <strong>{initialMetrics.totalSmells} code smells</strong>{" "}
-                  across{" "}
-                  <strong>{initialMetrics.filesWithSmells} files</strong>.
-                </p>
+                {metrics.totalFiles > 0 ? (
+                  <>
+                    <p>
+                      The repository contains{" "}
+                      <strong>
+                        {metrics.totalFiles.toLocaleString()}{" "}
+                        {metrics.totalFiles === 1 ? "file" : "files"}
+                      </strong>{" "}
+                      with approximately{" "}
+                      <strong>{metrics.loc.toLocaleString()} lines</strong> of
+                      code. We detected{" "}
+                      <strong>
+                        {metrics.totalSmells.toLocaleString()} code{" "}
+                        {metrics.totalSmells === 1 ? "smell" : "smells"}
+                      </strong>{" "}
+                      across{" "}
+                      <strong>
+                        {metrics.filesWithSmells.toLocaleString()}{" "}
+                        {metrics.filesWithSmells === 1 ? "file" : "files"}
+                      </strong>
+                      .
+                    </p>
 
-                <p>
-                  The average cyclomatic complexity is{" "}
-                  <strong>{initialMetrics.avgComplexity}</strong>, while the
-                  most complex function has a complexity of{" "}
-                  <strong>{initialMetrics.maxComplexity}</strong>.
-                  Consider prioritizing high-complexity functions and long
-                  functions for refactoring.
-                </p>
+                    <p>
+                      The average cyclomatic complexity is{" "}
+                      <strong>{metrics.avgComplexity}</strong>, while the most
+                      complex function has a complexity of{" "}
+                      <strong>{metrics.maxComplexity}</strong>
+                      {view.worstFunction && (
+                        <>
+                          {" "}
+                          (<code>{view.worstFunction.function}()</code> in{" "}
+                          <code>{view.worstFunction.file}</code>)
+                        </>
+                      )}
+                      .{" "}
+                      {view.topSmell && (
+                        <>
+                          The most common smell is{" "}
+                          <strong>{view.topSmell.type}</strong> (
+                          {view.topSmell.count}).{" "}
+                        </>
+                      )}
+                      {summary.message}
+                    </p>
+                  </>
+                ) : (
+                  <p>{summary.message}</p>
+                )}
               </div>
             </section>
 
@@ -430,40 +501,17 @@ function App() {
                 </div>
 
                 <span className="danger-count">
-                  {initialMetrics.totalSmells} detected
+                  {view.smells.length} detected
                 </span>
               </div>
 
               <div className="smell-types">
-                <div className="smell-type">
-                  <span>Long Function</span>
-                  <strong>8</strong>
-                </div>
-
-                <div className="smell-type">
-                  <span>Long File</span>
-                  <strong>5</strong>
-                </div>
-
-                <div className="smell-type">
-                  <span>Too Many Parameters</span>
-                  <strong>7</strong>
-                </div>
-
-                <div className="smell-type">
-                  <span>High Complexity</span>
-                  <strong>9</strong>
-                </div>
-
-                <div className="smell-type">
-                  <span>Deep Nesting</span>
-                  <strong>5</strong>
-                </div>
-
-                <div className="smell-type">
-                  <span>TODO/FIXME</span>
-                  <strong>3</strong>
-                </div>
+                {view.smellTypes.map((item) => (
+                  <div className="smell-type" key={item.type}>
+                    <span>{item.type}</span>
+                    <strong>{item.count}</strong>
+                  </div>
+                ))}
               </div>
             </section>
 
@@ -476,47 +524,62 @@ function App() {
                 </div>
 
                 <span className="table-count">
-                  {smellData.length} shown
+                  {visibleSmells.length} of {view.smells.length} shown
                 </span>
               </div>
 
-              <div className="table-container">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>File</th>
-                      <th>Smell Type</th>
-                      <th>Severity</th>
-                      <th>Line</th>
-                      <th>Metric / Value</th>
-                    </tr>
-                  </thead>
+              {view.smells.length === 0 ? (
+                <div className="table-empty">
+                  No code smells detected. Nice work! 🎉
+                </div>
+              ) : (
+                <>
+                  <div className="table-container">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>File</th>
+                          <th>Smell Type</th>
+                          <th>Severity</th>
+                          <th>Line</th>
+                          <th>Metric / Value</th>
+                        </tr>
+                      </thead>
 
-                  <tbody>
-                    {smellData.map((smell, index) => (
-                      <tr key={index}>
-                        <td className="file-name">{smell.file}</td>
+                      <tbody>
+                        {visibleSmells.map((smell, index) => (
+                          <tr
+                            key={`${smell.file}:${smell.line}:${smell.type}:${index}`}
+                            title={smell.message}
+                          >
+                            <td className="file-name">{smell.file}</td>
 
-                        <td>{smell.type}</td>
+                            <td>{smell.type}</td>
 
-                        <td>
-                          <SeverityBadge severity={smell.severity} />
-                        </td>
+                            <td>
+                              <SeverityBadge severity={smell.severity} />
+                            </td>
 
-                        <td>
-                          <span className="line-number">
-                            {smell.line}
-                          </span>
-                        </td>
+                            <td>
+                              <span className="line-number">{smell.line}</span>
+                            </td>
 
-                        <td className="metric-value">
-                          {smell.metric}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                            <td className="metric-value">
+                              {formatSmellMetric(smell)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <ShowMoreButton
+                    expanded={showAllSmells}
+                    total={view.smells.length}
+                    onToggle={() => setShowAllSmells(!showAllSmells)}
+                  />
+                </>
+              )}
             </section>
 
             {/* Complexity */}
@@ -526,77 +589,98 @@ function App() {
                   <span className="section-label">PERFORMANCE</span>
                   <h2>Complexity Analysis</h2>
                 </div>
+
+                <span className="table-count">
+                  {visibleFunctions.length} of {view.functions.length} shown
+                </span>
               </div>
 
               <div className="complexity-grid">
                 <div className="complexity-card">
                   <span>Average Complexity</span>
-                  <strong>{initialMetrics.avgComplexity}</strong>
+                  <strong>{metrics.avgComplexity ?? 0}</strong>
                   <small>Cyclomatic complexity</small>
                 </div>
 
                 <div className="complexity-card">
                   <span>Maximum Complexity</span>
-                  <strong>{initialMetrics.maxComplexity}</strong>
+                  <strong>{metrics.maxComplexity ?? 0}</strong>
                   <small>Highest function complexity</small>
                 </div>
               </div>
 
-              <div className="table-container">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>File</th>
-                      <th>Function</th>
-                      <th>Cyclomatic Complexity</th>
-                      <th>Time Complexity</th>
-                    </tr>
-                  </thead>
+              {view.functions.length === 0 ? (
+                <div className="table-empty">
+                  No functions were found to analyze.
+                </div>
+              ) : (
+                <>
+                  <div className="table-container">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>File</th>
+                          <th>Function</th>
+                          <th>Line</th>
+                          <th>Cyclomatic Complexity</th>
+                          <th>Time Complexity (est.)</th>
+                        </tr>
+                      </thead>
 
-                  <tbody>
-                    {complexityData.map((item, index) => (
-                      <tr key={index}>
-                        <td className="file-name">{item.file}</td>
-
-                        <td className="function-name">
-                          {item.function}()
-                        </td>
-
-                        <td>
-                          <span
-                            className={
-                              item.complexity >= 15
-                                ? "complexity high"
-                                : item.complexity >= 10
-                                ? "complexity medium"
-                                : "complexity low"
-                            }
+                      <tbody>
+                        {visibleFunctions.map((item, index) => (
+                          <tr
+                            key={`${item.file}:${item.line}:${item.function}:${index}`}
                           >
-                            {item.complexity}
-                          </span>
-                        </td>
+                            <td className="file-name">{item.file}</td>
 
-                        <td>
-                          <code className="big-o">
-                            {item.timeComplexity}
-                          </code>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                            <td className="function-name">
+                              {item.function}()
+                            </td>
+
+                            <td>
+                              <span className="line-number">{item.line}</span>
+                            </td>
+
+                            <td>
+                              <span
+                                className={`complexity ${complexityLevel(
+                                  item.cyclomaticComplexity
+                                )}`}
+                              >
+                                {item.cyclomaticComplexity}
+                              </span>
+                            </td>
+
+                            <td>
+                              <code className="big-o">
+                                {item.timeComplexity}
+                              </code>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <ShowMoreButton
+                    expanded={showAllComplexity}
+                    total={view.functions.length}
+                    onToggle={() => setShowAllComplexity(!showAllComplexity)}
+                  />
+                </>
+              )}
             </section>
 
             {/* Footer */}
             <footer>
-              <span>Code Smell Vizualisation dashboard</span>
+              <span>Code Smell Visualization dashboard</span>
               <span>Repository analysis dashboard</span>
             </footer>
           </>
         )}
 
-        {!analyzed && !loading && (
+        {!hasResult && !loading && (
           <div className="empty-state">
             <div className="empty-icon">{`{ }`}</div>
 
@@ -614,4 +698,3 @@ function App() {
 }
 
 export default App;
-
