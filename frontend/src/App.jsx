@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import "./App.css";
-
+import SmellChart from "./SmellChart";
 // ============================================================
 // Config
 // ============================================================
@@ -515,6 +515,9 @@ function App() {
               </div>
             </section>
 
+            {/* Charts Section */}
+            <SmellChart smells={view.smells} />
+            
             {/* Smell Details */}
             <section className="table-section">
               <div className="section-heading">
