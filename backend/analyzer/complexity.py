@@ -239,6 +239,51 @@ def analyze_python_functions(
 
 
 # ---------------------------------------------------------
+# JavaScript / TypeScript source cleaning   <-- NEW (Edit A)
+# ---------------------------------------------------------
+
+_JS_NOISE_PATTERN = re.compile(
+    r"""
+    (                                   # group 1: string literals
+        "(?:\\.|[^"\\\n])*"
+        |
+        '(?:\\.|[^'\\\n])*'
+        |
+        `(?:\\.|[^`\\])*`
+    )
+    |
+    (                                   # group 2: comments
+        //[^\n]*
+        |
+        /\*.*?\*/
+    )
+    """,
+    re.VERBOSE | re.DOTALL,
+)
+
+
+def strip_js_noise(source_code: str) -> str:
+    """
+    Remove comments and string contents from JS/TS source.
+
+    Words such as "for" or "if" inside strings or comments, and
+    characters such as "?" inside strings, must not be counted as
+    branching logic. Newlines are preserved so that line numbers
+    stay correct.
+    """
+
+    def replace(match: re.Match) -> str:
+        newlines = "\n" * match.group(0).count("\n")
+
+        if match.group(1) is not None:
+            return '""' + newlines
+
+        return newlines
+
+    return _JS_NOISE_PATTERN.sub(replace, source_code)
+
+
+# ---------------------------------------------------------
 # JavaScript / TypeScript analysis
 # ---------------------------------------------------------
 
@@ -292,11 +337,21 @@ def calculate_javascript_complexity(
         )
     )
 
-    # Ternary operators
+    # Ternary operators.                          <-- CHANGED (Edit B)
+    #
+    # Optional chaining (?.), nullish coalescing (?? / ??=) and
+    # TypeScript optional parameters (?:) are NOT branches, so they
+    # are removed before counting.
+    without_non_ternary = re.sub(
+        r"\?\.|\?\?=?|\?\s*:",
+        "",
+        function_source,
+    )
+
     complexity += len(
         re.findall(
             r"\?",
-            function_source,
+            without_non_ternary,
         )
     )
 
@@ -332,6 +387,9 @@ def calculate_javascript_loop_depth(
 def analyze_javascript_functions(
     source_code: str,
 ) -> dict:
+
+    # Ignore comments and string contents (keeps line numbers).   <-- NEW (Edit C)
+    source_code = strip_js_noise(source_code)
 
     complexity_results = []
 
