@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import "./App.css";
 import SmellChart from "./SmellChart";
+import InfoTooltip from "./InfoTooltip";
+import { SECTION_INFO, SMELL_INFO } from "./explanations";
 // ============================================================
 // Config
 // ============================================================
@@ -407,7 +409,10 @@ function App() {
               <div className="section-heading">
                 <div>
                   <span className="section-label">OVERVIEW</span>
-                  <h2>Repository Metrics</h2>
+                  <h2>
+                    Repository Metrics
+                    <InfoTooltip text={SECTION_INFO.metrics} />
+                  </h2>
                 </div>
 
                 <span className="metric-count">
@@ -497,7 +502,10 @@ function App() {
               <div className="section-heading">
                 <div>
                   <span className="section-label">QUALITY</span>
-                  <h2>Code Smells</h2>
+                  <h2>
+                    Code Smells
+                    <InfoTooltip text={SECTION_INFO.smells} />
+                  </h2>
                 </div>
 
                 <span className="danger-count">
@@ -508,7 +516,12 @@ function App() {
               <div className="smell-types">
                 {view.smellTypes.map((item) => (
                   <div className="smell-type" key={item.type}>
-                    <span>{item.type}</span>
+                    <span>
+                      {item.type}
+                      {SMELL_INFO[item.type] && (
+                        <InfoTooltip text={SMELL_INFO[item.type]} />
+                      )}
+                    </span>
                     <strong>{item.count}</strong>
                   </div>
                 ))}
@@ -523,7 +536,10 @@ function App() {
               <div className="section-heading">
                 <div>
                   <span className="section-label">DETAILED FINDINGS</span>
-                  <h2>Smell Details</h2>
+                  <h2>
+                    Smell Details
+                    <InfoTooltip text={SECTION_INFO.details} />
+                  </h2>
                 </div>
 
                 <span className="table-count">
@@ -590,7 +606,10 @@ function App() {
               <div className="section-heading">
                 <div>
                   <span className="section-label">PERFORMANCE</span>
-                  <h2>Complexity Analysis</h2>
+                  <h2>
+                    Complexity Analysis
+                    <InfoTooltip text={SECTION_INFO.complexity} />
+                  </h2>
                 </div>
 
                 <span className="table-count">
